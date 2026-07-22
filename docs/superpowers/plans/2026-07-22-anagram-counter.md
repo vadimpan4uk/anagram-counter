@@ -83,10 +83,10 @@ package anagram
 import (
 	"sort"
 	"strings"
-	"unicode"
 )
 
 // Canonical returns the case-insensitive, rune-sorted key for word.
+// strings.ToLower is Unicode-aware, so this handles non-ASCII letters.
 // Two words are anagrams iff they share a Canonical value.
 func Canonical(word string) string {
 	if word == "" {
@@ -99,11 +99,7 @@ func Canonical(word string) string {
 	sort.Slice(runes, func(i, j int) bool { return runes[i] < runes[j] })
 	return string(runes)
 }
-
-var _ = unicode.IsLetter // keep unicode import intent explicit; removed if unused
 ```
-
-Note: `strings.ToLower` is Unicode-aware. Remove the trailing `var _` line and the `unicode` import if the linter objects — it is only a reminder that lowering is Unicode-aware.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -1755,6 +1751,125 @@ Expected: builds, all tests pass, no vet/format output.
 
 ```bash
 cd app && git add Makefile README.md testdata cmd/anagram/e2e_test.go && git commit -m "chore: Makefile, README, testdata, end-to-end test"
+```
+
+---
+
+### Task 9: Docker — reproducible Linux build
+
+**Files:**
+- Create: `app/Dockerfile`
+- Create: `app/.dockerignore`
+- Modify: `app/README.md` (add a Docker section)
+- Modify: `app/Makefile` (add `docker-build` / `docker-run` targets)
+
+**Interfaces:**
+- Consumes: the built `./cmd/anagram` binary.
+- Produces: no Go symbols. A multi-stage image that builds a static Linux
+  binary and a minimal runtime image.
+
+- [ ] **Step 1: Create `.dockerignore`**
+
+`app/.dockerignore`:
+```
+bin/
+*.tsv
+anagram-groups.txt
+.git
+```
+
+- [ ] **Step 2: Create the multi-stage Dockerfile**
+
+`app/Dockerfile` (exactly three stages: `build`, `test`, `runtime`):
+```dockerfile
+# ---- build stage: compile a static Linux binary ----
+FROM golang:1.26 AS build
+WORKDIR /src
+# Stdlib-only project: no go.sum, nothing to download. Copy go.mod for the
+# module context, then the sources.
+COPY go.mod ./
+COPY . .
+# CGO disabled => fully static binary that runs on scratch / any Linux.
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/anagram ./cmd/anagram
+
+# ---- test stage: run the suite (optional target: --target test) ----
+FROM golang:1.26 AS test
+WORKDIR /src
+COPY . .
+RUN go vet ./... && go test ./...
+
+# ---- runtime stage: minimal image with just the static binary ----
+FROM scratch AS runtime
+COPY --from=build /out/anagram /anagram
+ENTRYPOINT ["/anagram"]
+```
+
+- [ ] **Step 3: Build the image and verify the binary is Linux/static**
+
+Run:
+```bash
+cd app && docker build -t anagram:latest .
+docker run --rm anagram:latest --help 2>&1 | head -5 || true
+```
+Expected: image builds; `docker run` executes the Linux binary. Because
+`ENTRYPOINT` is the binary, a bad-usage `--help`/no-arg invocation prints the
+usage error and exits `2` (non-zero is expected here).
+
+- [ ] **Step 4: Verify a real run through a mounted volume**
+
+Run:
+```bash
+cd app && mkdir -p /tmp/anadocker && printf 'Listen silent dog god' > /tmp/anadocker/a.txt
+docker run --rm -v /tmp/anadocker:/data anagram:latest -out /data/out.tsv /data
+cat /tmp/anadocker/out.tsv
+```
+Expected: stdout shows the top-N table incl. `eilnst`; `/tmp/anadocker/out.tsv`
+contains the TSV result written from inside the container.
+
+- [ ] **Step 5: Add Makefile targets**
+
+Add to `app/Makefile` (under the existing `.PHONY` list — extend it):
+```make
+docker-build:
+	docker build -t anagram:latest .
+
+docker-run:
+	docker run --rm -v $(DATA):/data anagram:latest $(ARGS)
+```
+Update the `.PHONY` line to include `docker-build docker-run`.
+
+- [ ] **Step 6: Document Docker in the README**
+
+Add this section to `app/README.md` after the `## Run` section:
+````markdown
+## Docker (reproducible Linux build)
+
+A multi-stage `Dockerfile` builds a fully static Linux binary (`CGO_ENABLED=0`)
+into a `scratch` runtime image — no matter the host OS.
+
+```bash
+cd app
+docker build -t anagram:latest .            # or: make docker-build
+
+# process a directory mounted into the container
+docker run --rm -v /path/to/corpus:/data anagram:latest -out /data/out.tsv /data
+# or: make docker-run DATA=/path/to/corpus ARGS="-out /data/out.tsv /data"
+```
+
+Run the test suite inside the build image:
+
+```bash
+docker build --target test -t anagram:test .
+```
+````
+
+- [ ] **Step 7: Full verification and commit**
+
+Run: `cd app && docker build -t anagram:latest . && go build ./...`
+Expected: image builds cleanly; local build still succeeds.
+
+```bash
+cd app && git add Dockerfile .dockerignore Makefile README.md && git commit -m "build: multi-stage Docker image for static Linux binary"
 ```
 
 ---
