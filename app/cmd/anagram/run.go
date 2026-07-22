@@ -100,6 +100,8 @@ func run(ctx context.Context, opts Options, stdout, stderr io.Writer) int {
 	counters.SampleHeap() // capture peak across merge
 
 	ranked := report.Rank(res.Groups, opts.MinMembers)
+	counters.SampleHeap() // Rank materializes []Result + member slices — likely the true peak
+
 	report.PrintTop(stdout, ranked, opts.Top)
 
 	exit := 0
@@ -107,6 +109,7 @@ func run(ctx context.Context, opts Options, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: writing -out %q: %v\n", opts.OutPath, err)
 		exit = 1
 	}
+	counters.SampleHeap() // account for any allocation during the full-result write
 
 	printSummary(stdout, summary{
 		identified: len(res.Groups),

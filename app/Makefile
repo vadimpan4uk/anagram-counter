@@ -17,7 +17,9 @@ bench:
 
 lint:
 	go vet $(PKG)
-	gofmt -l .
+	@unformatted="$$(gofmt -l .)"; if [ -n "$$unformatted" ]; then \
+		echo "gofmt needs to run on:"; echo "$$unformatted"; exit 1; \
+	fi
 
 run: build
 	./bin/$(BINARY) $(ARGS)

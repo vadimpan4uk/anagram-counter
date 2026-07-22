@@ -19,16 +19,20 @@ type Aggregator struct {
 // New returns an empty Aggregator.
 func New() *Aggregator { return &Aggregator{groups: make(map[string]*Group)} }
 
-// Add records one occurrence of word under its canonical anagram key.
-func (a *Aggregator) Add(word string) {
+// Add records one occurrence of word under its canonical anagram key and
+// reports whether this created a new group. Callers use the return value to
+// keep an external group counter current without polling Len on a hot path.
+func (a *Aggregator) Add(word string) (created bool) {
 	key := anagram.Canonical(word)
 	g := a.groups[key]
 	if g == nil {
 		g = &Group{Members: make(map[string]struct{})}
 		a.groups[key] = g
+		created = true
 	}
 	g.Members[word] = struct{}{}
 	g.Occurrences++
+	return created
 }
 
 // Len is the number of distinct anagram groups.

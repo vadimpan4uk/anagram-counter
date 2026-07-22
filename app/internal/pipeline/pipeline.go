@@ -140,12 +140,13 @@ func processFile(ctx context.Context, path string, open OpenFunc, agg *aggregate
 		if !ok {
 			break
 		}
-		agg.Add(w)
-		c.Words.Add(1)
-		n++
-		if n%4096 == 0 {
+		if agg.Add(w) {
+			// A new group appeared: republish immediately so the reporter's
+			// summed size stays a true upper bound (never lags below reality).
 			c.SetGroupSize(idx, agg.Len())
 		}
+		c.Words.Add(1)
+		n++
 	}
 	c.SetGroupSize(idx, agg.Len())
 	if err := tk.Err(); err != nil {

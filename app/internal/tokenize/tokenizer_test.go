@@ -57,6 +57,15 @@ func TestNext(t *testing.T) {
 	}
 }
 
+func TestNextInvalidUTF8(t *testing.T) {
+	// 0xff and 0xfe are invalid UTF-8; ReadRune decodes each to RuneError,
+	// which is neither a letter nor a digit and so acts as a separator.
+	got := collect(t, "ab\xffcd\xfe\xffef")
+	if !eq(got, []string{"ab", "cd", "ef"}) {
+		t.Fatalf("invalid-UTF-8 tokens = %v, want [ab cd ef]", got)
+	}
+}
+
 func TestNextHugeToken(t *testing.T) {
 	huge := strings.Repeat("x", 200000) // far larger than any read buffer
 	got := collect(t, "a "+huge+" b")

@@ -27,12 +27,17 @@ func TestMergeAllFoldsIntoLargest(t *testing.T) {
 	a1.Add("listen")
 	a1.Add("silent")
 	a1.Add("dog")
+	a1.Add("cat") // extra unique group => a1 has 3 groups, strictly the largest
 
 	a2 := New()
 	a2.Add("Silent") // same key as listen
 	a2.Add("god")    // same key as dog
 
-	merged := MergeAll([]*Aggregator{a2, a1}) // a1 is larger; must be the base
+	// a2 is listed first, but a1 (3 groups) must be selected as the base.
+	merged := MergeAll([]*Aggregator{a2, a1})
+	if merged != a1 {
+		t.Fatal("MergeAll must fold into the largest aggregator (a1), got a different base")
+	}
 	g := merged.Groups()["eilnst"]
 	if g.Occurrences != 3 {
 		t.Fatalf("eilnst occurrences = %d, want 3", g.Occurrences)

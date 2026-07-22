@@ -41,6 +41,68 @@ func TestDiscoverSkipsNonRegularAndOut(t *testing.T) {
 	}
 }
 
+func TestDiscoverSkipsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := writeFile(t, dir, "real.txt", "listen")
+	link := filepath.Join(dir, "link.txt")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlink not supported here: %v", err)
+	}
+	jobs, skipped, err := Discover(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || !strings.HasSuffix(jobs[0], "real.txt") {
+		t.Fatalf("jobs = %v, want only real.txt (symlink skipped)", jobs)
+	}
+	if skipped != 1 { // the symlink is skipped, not followed
+		t.Fatalf("skipped = %d, want 1 (the symlink)", skipped)
+	}
+}
+
+// midErrReader yields one chunk of words, then fails — simulating a file that
+// errors partway through reading.
+type midErrReader struct{ done bool }
+
+func (r *midErrReader) Read(p []byte) (int, error) {
+	if !r.done {
+		r.done = true
+		return copy(p, []byte("listen silent ")), nil
+	}
+	return 0, errors.New("mid-read boom")
+}
+
+func (r *midErrReader) Close() error { return nil }
+
+func TestRunMidReadErrorKeepsPartialWords(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "dog god") // reads cleanly
+	bad := writeFile(t, dir, "b.txt", "unused")
+	jobs, _, _ := Discover(dir, "")
+	c := progress.NewCounters(1)
+	cfg := Config{Workers: 1, Open: func(p string) (io.ReadCloser, error) {
+		if p == bad {
+			return &midErrReader{}, nil
+		}
+		return os.Open(p)
+	}}
+	res := Run(context.Background(), cfg, jobs, c)
+
+	if c.Errors.Load() != 1 {
+		t.Fatalf("errors = %d, want 1", c.Errors.Load())
+	}
+	if c.FilesDone.Load() != 1 { // only the clean file counts as fully processed
+		t.Fatalf("filesDone = %d, want 1", c.FilesDone.Load())
+	}
+	// Words read before the error remain in the partial result (not rolled back).
+	if res.Groups["eilnst"] == nil {
+		t.Fatal("partial words (listen/silent) from the mid-read file should remain")
+	}
+	if len(res.ErrorSamples) != 1 {
+		t.Fatalf("error samples = %d, want 1", len(res.ErrorSamples))
+	}
+}
+
 func TestRunCountsWordsAndGroups(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "a.txt", "listen silent")
