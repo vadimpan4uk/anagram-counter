@@ -43,6 +43,38 @@ func TestRankMinMembers(t *testing.T) {
 	}
 }
 
+func TestPrintTop(t *testing.T) {
+	results := Rank(mkGroups(), 1)
+
+	var b strings.Builder
+	PrintTop(&b, results, 2)
+	got := b.String()
+	if !strings.Contains(got, "OCCURRENCES") {
+		t.Fatalf("output missing header; got:\n%s", got)
+	}
+	if !strings.Contains(got, "abc") || !strings.Contains(got, "dgo") {
+		t.Fatalf("output missing top rows; got:\n%s", got)
+	}
+	if strings.Contains(got, "eilnst") {
+		t.Fatalf("output should not contain 3rd row eilnst; got:\n%s", got)
+	}
+
+	var empty strings.Builder
+	PrintTop(&empty, results, 0)
+	if empty.String() != "" {
+		t.Fatalf("n=0 output = %q, want empty string", empty.String())
+	}
+
+	var all strings.Builder
+	PrintTop(&all, results, len(results)+5) // n larger than len(results)
+	allOut := all.String()
+	for _, key := range []string{"abc", "dgo", "eilnst"} {
+		if !strings.Contains(allOut, key) {
+			t.Fatalf("output missing %q when n > len(results); got:\n%s", key, allOut)
+		}
+	}
+}
+
 func TestWriteTSV(t *testing.T) {
 	var b strings.Builder
 	if err := WriteTSV(&b, Rank(mkGroups(), 2)); err != nil {

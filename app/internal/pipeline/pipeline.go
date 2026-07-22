@@ -13,7 +13,8 @@ import (
 	"github.com/vadimpan4uk/anagram-counter/internal/tokenize"
 )
 
-const maxSamplesPerWorker = 10
+// maxErrorSamples bounds BOTH the per-worker sample slice and the merged total.
+const maxErrorSamples = 10
 
 // OpenFunc opens a file for reading; injectable for testing.
 type OpenFunc func(path string) (io.ReadCloser, error)
@@ -114,8 +115,8 @@ feed:
 	for _, s := range samples {
 		collected = append(collected, s...)
 	}
-	if len(collected) > maxSamplesPerWorker {
-		collected = collected[:maxSamplesPerWorker]
+	if len(collected) > maxErrorSamples {
+		collected = collected[:maxErrorSamples]
 	}
 	return &Result{Groups: merged.Groups(), ErrorSamples: collected}
 }
@@ -156,7 +157,7 @@ func processFile(ctx context.Context, path string, open OpenFunc, agg *aggregate
 }
 
 func appendSample(s *[]ErrorSample, path string, err error) {
-	if len(*s) < maxSamplesPerWorker {
+	if len(*s) < maxErrorSamples {
 		*s = append(*s, ErrorSample{Path: path, Err: err})
 	}
 }

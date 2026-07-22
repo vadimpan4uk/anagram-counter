@@ -70,6 +70,26 @@ func TestRunMissingDirIsPreflightError(t *testing.T) {
 	}
 }
 
+func TestRunCancelledContextReturns130(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("listen silent"), 0o644)
+	out := filepath.Join(t.TempDir(), "result.tsv")
+	opts, err := parseArgs([]string{"-out", out, "-progress", "50ms", dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stdout, stderr strings.Builder
+	code := run(ctx, opts, &stdout, &stderr)
+	if code != 130 {
+		t.Fatalf("exit = %d, want 130; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("expected -out file to exist (partial report); stat err=%v", err)
+	}
+}
+
 func TestRunOutWriteErrorIsFatal(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("listen"), 0o644)

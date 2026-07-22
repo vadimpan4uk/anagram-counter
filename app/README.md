@@ -86,7 +86,10 @@ Ordering is deterministic: occurrences DESC, then key ASC; members sorted ASC.
 Reading is streaming (per-file memory is O(current token length)), but exact
 aggregation retains every distinct word, so total memory is **O(number of
 distinct words)** — the inherent cost of exact in-memory counting. Spill-to-disk
-for distinct-word sets exceeding RAM is a possible future extension.
+for distinct-word sets exceeding RAM is a possible future extension. Peak memory
+at report time is roughly the aggregation footprint plus a full materialized
+`[]Result` (member slices) produced by ranking, so the constant factor is ~2x
+the live aggregate — inherent to exact in-memory ranking.
 
 ## Progress accuracy
 

@@ -29,6 +29,7 @@ type Options struct {
 // parseArgs parses and validates args (excluding the program name).
 func parseArgs(args []string) (Options, error) {
 	fs := flag.NewFlagSet("anagram", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // main.go already prints a clean usage error
 	workers := fs.Int("workers", runtime.NumCPU(), "worker pool size")
 	top := fs.Int("top", 20, "number of largest groups printed to stdout")
 	out := fs.String("out", "anagram-groups.txt", "path for the full TSV result")
@@ -120,6 +121,7 @@ func run(ctx context.Context, opts Options, stdout, stderr io.Writer) int {
 		elapsed:    time.Since(start),
 	})
 
+	// SIGINT/cancellation takes precedence over an -out write failure: report 130.
 	if ctx.Err() != nil {
 		return 130
 	}
@@ -132,8 +134,7 @@ func writeOut(path string, ranked []report.Result) error {
 		return err
 	}
 	if err := report.WriteTSV(f, ranked); err != nil {
-		f.Close()
-		return err
+		return errors.Join(err, f.Close())
 	}
 	return f.Close()
 }

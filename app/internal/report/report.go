@@ -59,6 +59,9 @@ func PrintTop(w io.Writer, results []Result, n int) {
 	if n > len(results) {
 		n = len(results)
 	}
+	if n <= 0 {
+		return
+	}
 	fmt.Fprintf(w, "%-12s  %-20s  %s\n", "OCCURRENCES", "KEY", "MEMBERS")
 	for i := 0; i < n; i++ {
 		r := results[i]

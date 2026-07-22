@@ -85,6 +85,31 @@ func TestRunOpenErrorIsRecorded(t *testing.T) {
 	_ = good
 }
 
+func TestRunPreCancelledContextDrains(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "listen silent")
+	writeFile(t, dir, "b.txt", "dog god listen")
+	jobs, _, err := Discover(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	c := progress.NewCounters(2)
+	res := Run(ctx, Config{Workers: 2}, jobs, c)
+	if res == nil {
+		t.Fatal("Run returned nil result")
+	}
+	if res.Groups == nil {
+		t.Fatal("Run returned nil Groups map")
+	}
+	if c.FilesDone.Load() > int64(len(jobs)) {
+		t.Fatalf("filesDone = %d, want <= %d", c.FilesDone.Load(), len(jobs))
+	}
+}
+
 func BenchmarkRun(b *testing.B) {
 	dir := b.TempDir()
 	content := strings.Repeat("listen silent dog god hello world 12 21 ", 5000)
