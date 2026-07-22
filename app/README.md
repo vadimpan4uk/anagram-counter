@@ -36,6 +36,26 @@ Example:
 ./bin/anagram -workers 8 -top 10 -out result.tsv ./corpus
 ```
 
+## Docker (reproducible Linux build)
+
+A multi-stage `Dockerfile` builds a fully static Linux binary (`CGO_ENABLED=0`)
+into a `scratch` runtime image — no matter the host OS.
+
+```bash
+cd app
+docker build -t anagram:latest .            # or: make docker-build
+
+# process a directory mounted into the container
+docker run --rm -v /path/to/corpus:/data anagram:latest -out /data/out.tsv /data
+# or: make docker-run DATA=/path/to/corpus ARGS="-out /data/out.tsv /data"
+```
+
+Run the test suite inside the build image:
+
+```bash
+docker build --target test -t anagram:test .
+```
+
 ## Output
 
 - **stdout**: top-N groups as a table, then a summary (`groups identified` vs

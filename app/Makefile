@@ -1,7 +1,7 @@
 BINARY := anagram
 PKG := ./...
 
-.PHONY: build test race bench lint run clean
+.PHONY: build test race bench lint run clean docker-build docker-run
 
 build:
 	go build -o bin/$(BINARY) ./cmd/anagram
@@ -24,3 +24,9 @@ run: build
 
 clean:
 	rm -rf bin
+
+docker-build:
+	docker build -t anagram:latest .
+
+docker-run:
+	docker run --rm -v $(DATA):/data anagram:latest $(ARGS)
