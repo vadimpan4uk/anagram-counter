@@ -131,6 +131,21 @@ anagram [flags] <dir>
 Flags precede the positional `<dir>` (`anagram [flags] <dir>`), the order the stdlib
 `flag` package parses naturally.
 
+### CLI validation (fail-fast, non-zero exit before any work)
+
+- exactly **one** positional argument (the directory);
+- `-workers > 0` (0/negative would deadlock the pool);
+- `-progress > 0` (`time.NewTicker` panics on non-positive durations);
+- `-top >= 0` (0 = print no groups to stdout, still write `-out`);
+- `-min-members >= 1`.
+
+### `-out` vs. input files
+
+Before building the job list, both the input directory entries and the `-out` path are
+resolved to **absolute** paths, and the `-out` file is **excluded** from the inputs.
+Otherwise a pre-existing `anagram-groups.txt` sitting in the input directory would be
+read back in as input.
+
 ## 8. Output
 
 - **Progress** (stderr, every `-progress`):
@@ -145,9 +160,17 @@ Flags precede the positional `<dir>` (`anagram [flags] <dir>`), the order the st
   practical readability when there are millions of groups.
 - **Final file** (`-out`): the complete result as TSV,
   `occurrences \t key \t member1,member2,…`, one group per line.
-- **Summary** (stdout): total groups, total words, files processed, files skipped,
-  errors, total execution time, and peak heap (`runtime.ReadMemStats`, sampled by the
-  reporter — reported as peak `HeapAlloc`).
+- **Summary** (stdout): **groups identified** (all distinct keys after merge) and
+  **groups reported** (those passing `-min-members`) shown separately so the figure is
+  never ambiguous; plus total words, files processed, files skipped, errors, total
+  execution time, and peak heap (`runtime.ReadMemStats`, sampled by the reporter —
+  reported as peak `HeapAlloc`).
+
+### `-min-members` semantics
+
+The filter is applied **after the full merge**, to both the top-N stdout table and the
+`-out` TSV. It never affects the counted occurrences or the "groups identified" figure —
+only which groups are *reported*.
 
 ### Deterministic ordering
 
@@ -162,7 +185,22 @@ listed **lexicographically**. Ordering is fully deterministic across runs.
 - Preflight fail-fast (non-zero exit) only for: path does not exist, or path is not a
   directory.
 - Empty directory and all-files-skipped are success cases.
-- Output-file write errors are reported to stderr; stdout results are still produced.
+- **`-out` failures are fatal to the exit code.** A create / write / `Flush` / `Close`
+  error on the output file is reported to stderr and causes a **non-zero exit**, even
+  though the stdout top-N table may already have been produced. Producing incomplete
+  results silently is worse than a visible failure.
+
+### Progress & lifecycle contracts
+
+- **`filesDone` counts only fully-read files.** It is incremented only after a file
+  reaches EOF cleanly. A file that errors mid-read is *not* counted as fully processed
+  (it counts toward `errors`), yet the words already read from it **remain** in the
+  partial result — partial reads are not rolled back.
+- **SIGINT is two-stage.** The first `SIGINT` cancels the context, lets the pipeline
+  drain to a partial report, and exits with code **130**. A second `SIGINT` exits
+  **immediately** without a report. The memory reporter therefore keeps sampling
+  through the merge/sort phase (and takes explicit samples at phase boundaries), since
+  peak `HeapAlloc` most likely occurs during merge, not during scanning.
 
 ## 10. Testing (production-grade)
 
@@ -171,8 +209,12 @@ listed **lexicographically**. Ordering is fully deterministic across runs.
   - `tokenize`: punctuation, multiple separators, UTF-8 multibyte, leading/trailing
     separators, a token far larger than the read buffer, invalid UTF-8.
   - `aggregate`: merge correctness, member dedup, occurrence sums, merge-into-largest.
-  - `pipeline`: temp directory with several files (incl. an unreadable file and a
-    subdirectory/symlink to confirm skipping); verifies counts and error handling.
+  - `pipeline`: temp directory with several files (plus a subdirectory/symlink to
+    confirm skipping); verifies counts and error handling. The read-error case does
+    **not** rely on `chmod` alone — that test passes differently under root. Instead the
+    pipeline takes an **injectable file-open function** (default `os.Open`), and the
+    test injects an opener/reader that returns a deterministic error, so the
+    error-handling path is exercised regardless of the runner's privileges.
 - **Benchmarks**: `BenchmarkCanonical`, `BenchmarkTokenize`, `BenchmarkPipeline` over
   generated data.
 - **Race**: `go test -race ./...` runs clean.
