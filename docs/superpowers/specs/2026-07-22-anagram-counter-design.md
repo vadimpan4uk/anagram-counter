@@ -1,0 +1,191 @@
+# Anagram Counter — Design Specification
+
+**Date:** 2026-07-22
+**Status:** Approved for planning
+**Language:** Go 1.26 (stdlib only, no third-party dependencies)
+
+## 1. Problem
+
+Process all text files in a directory concurrently, extract words, group them into
+anagram sets, and report the groups with their total occurrence counts. Inputs may
+range from hundreds of MB to several GB. The program must be correct, performant,
+modular, testable, and readable, and must report live progress plus a final summary
+with execution time and memory usage.
+
+## 2. Scope & Assumptions
+
+- **Directory traversal is non-recursive.** Only regular files located *directly* in
+  the given directory are processed. Subdirectories and symbolic links are skipped
+  and counted/logged as skipped, not as errors.
+- **Empty directory is a success, not an error.** The program exits `0` with zero
+  groups and a normal summary. Missing path or a path that is not a directory is a
+  fail-fast preflight error.
+- **Word definition (Unicode).** A word is a maximal run of Unicode alphanumeric
+  characters: `unicode.IsLetter(r) || unicode.IsDigit(r)`. Everything else is a
+  separator. This is an explicit choice over an ASCII-only interpretation; the
+  assignment's "alphanumeric" is read in its Unicode sense.
+- **Anagram key is case-insensitive and Unicode-aware.** Each rune is lowercased
+  (`unicode.ToLower`) and the runes are sorted; the sorted string is the canonical
+  key. `Listen`/`Silent` → `eilnst`; `12`/`21` → `12`.
+- **`total count` means total word occurrences in the group**, i.e. how many times any
+  member word appeared across all files — not the number of distinct member spellings.
+  Distinct member spellings are also retained and displayed, but the sort/count metric
+  is occurrences.
+- **Unicode normalization is assumed.** Canonicalization does not apply NFC/NFD
+  normalization (that requires `golang.org/x/text`, outside stdlib). Input is assumed
+  to be NFC-normalized; visually identical strings using different code-point
+  sequences may key differently. Documented limitation.
+- Files do not change during execution (given by the assignment).
+
+## 3. Memory Model (stated honestly)
+
+The program does **not** claim bounded/constant memory. Precisely:
+
+- **File reading is streaming** — no file is ever loaded whole; per-file working memory
+  is O(length of the current token).
+- **Aggregation is O(number of distinct words)** — the global result must retain every
+  distinct surface form and its group. This is the inherent lower bound of exact
+  in-memory anagram counting and is the dominant memory cost on large inputs.
+- This is deliberately an **exact in-memory aggregation with streaming reads**.
+  Spill-to-disk / external aggregation is noted as a possible future extension for
+  inputs whose distinct-word set exceeds RAM; it is out of scope here.
+
+## 4. Architecture
+
+Idiomatic Go layout under `app/`, each `internal` package with a single responsibility
+and a small, independently testable surface:
+
+```
+app/
+  cmd/anagram/main.go      # CLI: flag parsing, signal handling, wiring, exit codes
+  internal/
+    tokenize/              # streaming word extraction from an io.Reader
+    anagram/              # Canonical(word) -> key
+    aggregate/            # Group type; per-worker map; Merge
+    pipeline/             # file discovery, worker pool, fan-in, orchestration
+    progress/             # ticker-driven reporter over atomic counters
+    report/               # final rendering: top-N stdout + full -out file, timing, mem
+  go.mod
+  Makefile
+  README.md
+  testdata/
+```
+
+## 5. Concurrency Model
+
+- **Discovery**: list the directory (non-recursive); classify each entry as a regular
+  file (job), or skipped (subdir/symlink/irregular). Produce the job list up front so
+  progress can show `files X/Y`.
+- **Bounded worker pool**: `N` workers (default `runtime.NumCPU()`, override `-workers`)
+  consume file paths from a channel. "Read all files concurrently" is satisfied by a
+  bounded pool — one goroutine per file is explicitly rejected as it degrades on
+  directories with very many files. The workload is largely I/O-bound, so `-workers`
+  is exposed to tune to the underlying disk.
+- **Worker-local aggregation**: each worker owns a private `map[key]*Group`, so the
+  hot per-word path takes **no locks**. Workers update shared state only through atomic
+  counters (files done, words scanned, errors, per-worker map size, peak heap).
+- **Merge / fan-in**: once all workers finish, merge the `N` local maps into one global
+  result. To reduce allocation and peak memory, merge **into the largest local map**
+  rather than into a fresh empty map. Merge cost is O(distinct keys), performed once.
+- **Cancellation**: a root `context.Context` is cancelled on `SIGINT`; workers stop at
+  the next word/file boundary and the program reports partial results and exits.
+
+### Data flow
+
+```
+files chan --> [worker 1..N: stream -> tokenize -> canonicalize -> local map]
+                     |  atomic counters: filesDone, wordsScanned, errors,
+                     |                    localGroupSizes[], peakHeap
+                     v
+              progress reporter (every -progress) reads counters -> prints line (stderr)
+workers done --> merge local maps (into largest) --> global groups --> sort --> report
+```
+
+## 6. Key Algorithms
+
+- **Tokenizer** (`tokenize`): wraps an `io.Reader` in a `bufio.Reader` and reads
+  rune-by-rune, accumulating a run of `IsLetter||IsDigit` into a reusable buffer and
+  emitting it on the first separator. Constant memory beyond the current token, UTF-8
+  correct, and — unlike `bufio.Scanner` — has **no maximum token size**, which matters
+  for pathological multi-GB inputs. Invalid UTF-8 bytes are treated as separators.
+- **Canonical** (`anagram`): lowercase each rune, sort the rune slice, return the
+  string. Deterministic and allocation-conscious (single rune slice reused per call
+  where practical).
+- **Group** (`aggregate`): `{ Members map[string]struct{}; Occurrences uint64 }`.
+  `Members` dedups surface spellings; `Occurrences` is the counted metric.
+
+## 7. CLI
+
+```
+anagram [flags] <dir>
+
+  -workers int       worker pool size (default: runtime.NumCPU())
+  -top int           number of largest groups printed to stdout (default: 20)
+  -out string        path for the full TSV result (default: anagram-groups.txt)
+  -progress duration progress reporting interval (default: 2s)
+  -min-members int   only report groups with at least this many distinct members
+                     (default: 1 — shows all groups per the literal requirement;
+                      set 2 to list only true anagram collisions)
+```
+
+Flags precede the positional `<dir>` (`anagram [flags] <dir>`), the order the stdlib
+`flag` package parses naturally.
+
+## 8. Output
+
+- **Progress** (stderr, every `-progress`):
+  `files X/Y | words N | groups ≈G | errors E | elapsed T`.
+  The group figure mid-run is an **upper bound** (sum of per-worker map sizes, which
+  double-counts keys seen by multiple workers). This is a small, conscious deviation
+  from the literal "number of anagram groups"; the README states progress is an upper
+  bound and the final count is exact.
+- **Final stdout** (the required output): the top-N groups as a readable table, each
+  line showing occurrences, the canonical key, and the distinct members. stdout always
+  carries the required "groups and their total count"; `-top` bounds it purely for
+  practical readability when there are millions of groups.
+- **Final file** (`-out`): the complete result as TSV,
+  `occurrences \t key \t member1,member2,…`, one group per line.
+- **Summary** (stdout): total groups, total words, files processed, files skipped,
+  errors, total execution time, and peak heap (`runtime.ReadMemStats`, sampled by the
+  reporter — reported as peak `HeapAlloc`).
+
+### Deterministic ordering
+
+All group output is sorted by **occurrences DESC, then key ASC**; a group's members are
+listed **lexicographically**. Ordering is fully deterministic across runs.
+
+## 9. Error Handling
+
+- Per-file failures (permission denied, unreadable, read error mid-file) increment an
+  atomic error counter and are added to a **bounded sample** (first K, e.g. 10) for the
+  summary; they **never abort the run**. Errors are wrapped with `%w`.
+- Preflight fail-fast (non-zero exit) only for: path does not exist, or path is not a
+  directory.
+- Empty directory and all-files-skipped are success cases.
+- Output-file write errors are reported to stderr; stdout results are still produced.
+
+## 10. Testing (production-grade)
+
+- **Unit, table-driven, per package**:
+  - `anagram`: case-insensitivity, digits, Unicode letters, empty, single rune.
+  - `tokenize`: punctuation, multiple separators, UTF-8 multibyte, leading/trailing
+    separators, a token far larger than the read buffer, invalid UTF-8.
+  - `aggregate`: merge correctness, member dedup, occurrence sums, merge-into-largest.
+  - `pipeline`: temp directory with several files (incl. an unreadable file and a
+    subdirectory/symlink to confirm skipping); verifies counts and error handling.
+- **Benchmarks**: `BenchmarkCanonical`, `BenchmarkTokenize`, `BenchmarkPipeline` over
+  generated data.
+- **Race**: `go test -race ./...` runs clean.
+- **Makefile** targets: `build test race bench lint run`.
+
+## 11. Explicitly Beyond Minimum Requirements (production signal)
+
+SIGINT-driven graceful cancellation, bounded error sampling, benchmarks, and
+`-race` testing exceed the assignment's minimum but demonstrate production thinking.
+They are called out as such in the README.
+
+## 12. Future Extensions (out of scope)
+
+- Recursive traversal (`-recursive`).
+- Spill-to-disk / external aggregation for distinct-word sets exceeding RAM.
+- NFC normalization via `golang.org/x/text` for stricter Unicode equality.
