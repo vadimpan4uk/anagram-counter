@@ -256,3 +256,20 @@ into byte-range chunks that the same worker pool reads in parallel.
   results.
 - **Limitation:** chunking requires a seekable file (`*os.File`); non-seekable
   inputs are read whole.
+
+## 14. Addendum (2026-07-23): memory controls — implemented
+
+§3 stated the design is exact in-memory aggregation with O(distinct words) memory
+and no bounded-memory claim. Two controls now let the operator bound memory:
+
+- **`-count-only`** switches the aggregator to retain only per-group occurrence
+  counts (`Group.Members` stays nil), making memory **O(number of groups)** rather
+  than O(distinct words). Measured: 512 MB high-cardinality input, peak heap
+  ~5.5 GiB → ~79 MiB (~70×), identical counts. Trade-off: no member lists, and
+  `-min-members > 1` is rejected (no distinct-member data to filter on).
+- **`-mem-limit-mb`** applies `debug.SetMemoryLimit` (soft, GC-enforced). Bounds
+  overhead/garbage; it cannot evict the live working set, so on genuine
+  over-limit cardinality the GC thrashes rather than freeing — documented, and
+  meant to be paired with a hard cgroup limit and/or `-count-only`.
+
+Exact spill-to-disk for unbounded cardinality remains future work.

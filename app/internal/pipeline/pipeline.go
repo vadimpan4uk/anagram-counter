@@ -36,6 +36,7 @@ type Config struct {
 	OutPath   string // absolute; excluded during discovery by the caller
 	Open      OpenFunc
 	ChunkSize int64 // split files larger than this into parallel chunks; <=0 disables
+	CountOnly bool  // retain only occurrence counts, not member spellings (bounds memory)
 }
 
 // fileState tracks a file's outstanding chunks so FilesDone is incremented once,
@@ -136,10 +137,14 @@ func Run(ctx context.Context, cfg Config, jobs []Job, c *progress.Counters) *Res
 		}
 	}
 
+	newAgg := aggregate.New
+	if cfg.CountOnly {
+		newAgg = aggregate.NewCountOnly
+	}
 	aggs := make([]*aggregate.Aggregator, workers)
 	samples := make([][]ErrorSample, workers)
 	for i := range aggs {
-		aggs[i] = aggregate.New()
+		aggs[i] = newAgg()
 	}
 
 	jobCh := make(chan chunkJob)

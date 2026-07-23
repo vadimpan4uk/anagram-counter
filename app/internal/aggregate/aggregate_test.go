@@ -51,6 +51,44 @@ func TestMergeAllFoldsIntoLargest(t *testing.T) {
 	}
 }
 
+func TestCountOnlyRetainsNoMembers(t *testing.T) {
+	a := NewCountOnly()
+	a.Add("Listen")
+	a.Add("silent")
+	a.Add("listen")
+	g := a.Groups()["eilnst"]
+	if g == nil {
+		t.Fatal("expected group eilnst")
+	}
+	if g.Occurrences != 3 {
+		t.Fatalf("occurrences = %d, want 3", g.Occurrences)
+	}
+	if g.Members != nil {
+		t.Fatalf("count-only must not retain members, got %v", g.Members)
+	}
+}
+
+func TestMergeAllCountOnly(t *testing.T) {
+	a1 := NewCountOnly()
+	a1.Add("listen")
+	a1.Add("dog")
+
+	a2 := NewCountOnly()
+	a2.Add("silent") // same key as listen
+	a2.Add("god")    // same key as dog
+
+	merged := MergeAll([]*Aggregator{a1, a2})
+	if got := merged.Groups()["eilnst"].Occurrences; got != 2 {
+		t.Fatalf("eilnst occurrences = %d, want 2", got)
+	}
+	if got := merged.Groups()["dgo"].Occurrences; got != 2 {
+		t.Fatalf("dgo occurrences = %d, want 2", got)
+	}
+	if merged.Groups()["eilnst"].Members != nil {
+		t.Fatal("merged count-only groups must have nil Members")
+	}
+}
+
 func TestMergeAllEmpty(t *testing.T) {
 	if MergeAll(nil).Len() != 0 {
 		t.Fatal("MergeAll(nil) should be empty")

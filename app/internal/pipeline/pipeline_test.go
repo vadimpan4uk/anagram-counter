@@ -169,6 +169,26 @@ func TestRunChunkedFileErrorsDedupedPerFile(t *testing.T) {
 	}
 }
 
+func TestRunCountOnly(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "listen silent")
+	writeFile(t, dir, "b.txt", "dog god listen")
+	jobs, _, _ := Discover(dir, "")
+	c := progress.NewCounters(2)
+	res := Run(context.Background(), Config{Workers: 2, CountOnly: true}, jobs, c)
+
+	if c.Words.Load() != 5 {
+		t.Fatalf("words = %d, want 5", c.Words.Load())
+	}
+	g := res.Groups["eilnst"]
+	if g == nil || g.Occurrences != 3 {
+		t.Fatalf("eilnst = %+v, want occ 3", g)
+	}
+	if g.Members != nil {
+		t.Fatalf("count-only must not retain members, got %v", g.Members)
+	}
+}
+
 func TestRunCountsWordsAndGroups(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "a.txt", "listen silent")
