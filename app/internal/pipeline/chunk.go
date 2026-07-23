@@ -4,7 +4,12 @@ import (
 	"bufio"
 	"io"
 	"unicode"
+	"unicode/utf8"
 )
+
+// boundaryScanBufSize is the read-ahead window used while scanning for the next
+// separator during chunk planning.
+const boundaryScanBufSize = 64 * 1024
 
 // Job is a discovered input file and its size (captured during discovery so
 // chunk planning needs no extra stat).
@@ -39,7 +44,7 @@ func nextBoundary(ra io.ReaderAt, from, size int64) int64 {
 	if from >= size {
 		return size
 	}
-	br := bufio.NewReaderSize(io.NewSectionReader(ra, from, size-from), 64*1024)
+	br := bufio.NewReaderSize(io.NewSectionReader(ra, from, size-from), boundaryScanBufSize)
 	offset := from
 
 	// Resync: advance past any UTF-8 continuation bytes to the next rune start.
@@ -48,7 +53,7 @@ func nextBoundary(ra io.ReaderAt, from, size int64) int64 {
 		if err != nil {
 			return size
 		}
-		if b < 0x80 || b >= 0xC0 { // ASCII or a leading byte: a rune starts here
+		if utf8.RuneStart(b) { // first byte of a rune (ASCII or a leading byte)
 			_ = br.UnreadByte()
 			break
 		}

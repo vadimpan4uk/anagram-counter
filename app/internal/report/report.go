@@ -11,6 +11,18 @@ import (
 	"github.com/vadimpan4uk/anagram-counter/internal/aggregate"
 )
 
+const (
+	// tsvMemberSep joins members in the machine-readable -out file (no space).
+	tsvMemberSep = ","
+	// displayMemberSep joins members in the human-readable stdout table.
+	displayMemberSep = ", "
+	// tsvLineFormat is the -out contract: occurrences, key, members, newline.
+	tsvLineFormat = "%d\t%s\t%s\n"
+	// topHeaderFormat / topRowFormat lay out the stdout top-N table.
+	topHeaderFormat = "%-12s  %-20s  %s\n"
+	topRowFormat    = "%-12d  %-20s  %s\n"
+)
+
 // Result is a ranked, presentation-ready anagram group.
 type Result struct {
 	Key         string
@@ -54,7 +66,7 @@ func Rank(groups map[string]*aggregate.Group, minMembers int) []Result {
 func WriteTSV(w io.Writer, results []Result) error {
 	bw := bufio.NewWriter(w)
 	for _, r := range results {
-		if _, err := fmt.Fprintf(bw, "%d\t%s\t%s\n", r.Occurrences, r.Key, strings.Join(r.Members, ",")); err != nil {
+		if _, err := fmt.Fprintf(bw, tsvLineFormat, r.Occurrences, r.Key, strings.Join(r.Members, tsvMemberSep)); err != nil {
 			return err
 		}
 	}
@@ -69,9 +81,9 @@ func PrintTop(w io.Writer, results []Result, n int) {
 	if n <= 0 {
 		return
 	}
-	fmt.Fprintf(w, "%-12s  %-20s  %s\n", "OCCURRENCES", "KEY", "MEMBERS")
+	fmt.Fprintf(w, topHeaderFormat, "OCCURRENCES", "KEY", "MEMBERS")
 	for i := 0; i < n; i++ {
 		r := results[i]
-		fmt.Fprintf(w, "%-12d  %-20s  %s\n", r.Occurrences, r.Key, strings.Join(r.Members, ", "))
+		fmt.Fprintf(w, topRowFormat, r.Occurrences, r.Key, strings.Join(r.Members, displayMemberSep))
 	}
 }

@@ -10,6 +10,9 @@ import (
 	"unicode"
 )
 
+// readBufferSize is the tokenizer's bufio read-ahead window.
+const readBufferSize = 64 * 1024
+
 // Tokenizer emits words from a reader. It is not safe for concurrent use.
 type Tokenizer struct {
 	br  *bufio.Reader
@@ -19,7 +22,7 @@ type Tokenizer struct {
 
 // New wraps r in a Tokenizer.
 func New(r io.Reader) *Tokenizer {
-	return &Tokenizer{br: bufio.NewReaderSize(r, 64*1024)}
+	return &Tokenizer{br: bufio.NewReaderSize(r, readBufferSize)}
 }
 
 // Next returns the next word and true, or "" and false at end of input.

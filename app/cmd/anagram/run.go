@@ -16,6 +16,29 @@ import (
 	"github.com/vadimpan4uk/anagram-counter/internal/report"
 )
 
+// Process exit codes.
+const (
+	exitOK          = 0
+	exitError       = 1   // preflight failure or -out write failure
+	exitUsage       = 2   // CLI usage/validation error
+	exitInterrupted = 130 // interrupted by SIGINT (128 + signal number)
+)
+
+const bytesPerMiB = 1 << 20
+
+// signalChannelBuffer holds both stages of the two-stage SIGINT handler.
+const signalChannelBuffer = 2
+
+// Flag defaults (the -workers default is runtime.NumCPU(), not a constant).
+const (
+	defaultTop        = 20
+	defaultOutPath    = "anagram-groups.txt"
+	defaultProgress   = 2 * time.Second
+	defaultMinMembers = 1
+	defaultChunkMB    = 32
+	defaultMemLimitMB = 0
+)
+
 // Options holds validated CLI configuration.
 type Options struct {
 	Dir        string
@@ -34,13 +57,13 @@ func parseArgs(args []string) (Options, error) {
 	fs := flag.NewFlagSet("anagram", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // main.go already prints a clean usage error
 	workers := fs.Int("workers", runtime.NumCPU(), "worker pool size")
-	top := fs.Int("top", 20, "number of largest groups printed to stdout")
-	out := fs.String("out", "anagram-groups.txt", "path for the full TSV result")
-	prog := fs.Duration("progress", 2*time.Second, "progress reporting interval")
-	minMembers := fs.Int("min-members", 1, "report only groups with >= this many distinct members")
-	chunkMB := fs.Int("chunk-mb", 32, "split files larger than this many MiB into parallel chunks (0 disables)")
+	top := fs.Int("top", defaultTop, "number of largest groups printed to stdout")
+	out := fs.String("out", defaultOutPath, "path for the full TSV result")
+	prog := fs.Duration("progress", defaultProgress, "progress reporting interval")
+	minMembers := fs.Int("min-members", defaultMinMembers, "report only groups with >= this many distinct members")
+	chunkMB := fs.Int("chunk-mb", defaultChunkMB, "split files larger than this many MiB into parallel chunks (0 disables)")
 	countOnly := fs.Bool("count-only", false, "retain only per-group counts, not member spellings (bounds memory to O(groups))")
-	memLimitMB := fs.Int("mem-limit-mb", 0, "soft runtime memory limit in MiB via GOMEMLIMIT/SetMemoryLimit (0 disables)")
+	memLimitMB := fs.Int("mem-limit-mb", defaultMemLimitMB, "soft runtime memory limit in MiB via GOMEMLIMIT/SetMemoryLimit (0 disables)")
 	if err := fs.Parse(args); err != nil {
 		return Options{}, err
 	}
@@ -92,17 +115,17 @@ func run(ctx context.Context, opts Options, stdout, stderr io.Writer) int {
 	info, err := os.Stat(opts.Dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: cannot access %q: %v\n", opts.Dir, err)
-		return 1
+		return exitError
 	}
 	if !info.IsDir() {
 		fmt.Fprintf(stderr, "error: %q is not a directory\n", opts.Dir)
-		return 1
+		return exitError
 	}
 
 	jobs, skipped, err := pipeline.Discover(opts.Dir, opts.OutPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: reading directory: %v\n", err)
-		return 1
+		return exitError
 	}
 
 	counters := progress.NewCounters(opts.Workers)
@@ -114,7 +137,7 @@ func run(ctx context.Context, opts Options, stdout, stderr io.Writer) int {
 	res := pipeline.Run(ctx, pipeline.Config{
 		Workers:   opts.Workers,
 		OutPath:   opts.OutPath,
-		ChunkSize: int64(opts.ChunkMB) << 20,
+		ChunkSize: int64(opts.ChunkMB) * bytesPerMiB,
 		CountOnly: opts.CountOnly,
 	}, jobs, counters)
 
@@ -127,10 +150,10 @@ func run(ctx context.Context, opts Options, stdout, stderr io.Writer) int {
 
 	report.PrintTop(stdout, ranked, opts.Top)
 
-	exit := 0
+	exit := exitOK
 	if err := writeOut(opts.OutPath, ranked); err != nil {
 		fmt.Fprintf(stderr, "error: writing -out %q: %v\n", opts.OutPath, err)
-		exit = 1
+		exit = exitError
 	}
 	counters.SampleHeap() // account for any allocation during the full-result write
 
@@ -147,9 +170,9 @@ func run(ctx context.Context, opts Options, stdout, stderr io.Writer) int {
 		elapsed:    time.Since(start),
 	})
 
-	// SIGINT/cancellation takes precedence over an -out write failure: report 130.
+	// SIGINT/cancellation takes precedence over an -out write failure.
 	if ctx.Err() != nil {
-		return 130
+		return exitInterrupted
 	}
 	return exit
 }
@@ -185,6 +208,6 @@ func printSummary(w io.Writer, s summary) {
 	for _, es := range s.samples {
 		fmt.Fprintf(w, "  - %s: %v\n", es.Path, es.Err)
 	}
-	fmt.Fprintf(w, "peak heap         : %.2f MiB\n", float64(s.peakHeap)/(1024*1024))
+	fmt.Fprintf(w, "peak heap         : %.2f MiB\n", float64(s.peakHeap)/bytesPerMiB)
 	fmt.Fprintf(w, "execution time    : %s\n", s.elapsed.Round(time.Millisecond))
 }
