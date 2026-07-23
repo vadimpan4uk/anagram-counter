@@ -1,7 +1,9 @@
 BINARY := anagram
 PKG := ./...
 
-.PHONY: build test race bench lint fmt run clean docker-build docker-run
+.PHONY: build test race bench lint fmt fuzz run clean docker-build docker-run
+
+FUZZTIME ?= 20s
 
 build:
 	go build -o bin/$(BINARY) ./cmd/anagram
@@ -14,6 +16,12 @@ race:
 
 bench:
 	go test -bench=. -run=^$$ $(PKG)
+
+# Native Go fuzzing of the canonical key and tokenizer invariants.
+# Override duration with: make fuzz FUZZTIME=1m
+fuzz:
+	go test -run=^$$ -fuzz=FuzzCanonical -fuzztime=$(FUZZTIME) ./internal/anagram
+	go test -run=^$$ -fuzz=FuzzTokenizer -fuzztime=$(FUZZTIME) ./internal/tokenize
 
 # Prefers golangci-lint (config in .golangci.yml); falls back to go vet + gofmt
 # so `make lint` still works where golangci-lint isn't installed.
