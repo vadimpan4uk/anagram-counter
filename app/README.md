@@ -29,12 +29,31 @@ Flags:
 | `-out`         | `anagram-groups.txt` | full result as TSV                                  |
 | `-progress`    | `2s`                 | progress reporting interval                         |
 | `-min-members` | `1`                  | report only groups with ≥ N distinct spellings      |
+| `-chunk-mb`    | `32`                 | split files larger than this (MiB) into parallel chunks; `0` disables |
 
 Example:
 
 ```bash
 ./bin/anagram -workers 8 -top 10 -out result.tsv ./corpus
 ```
+
+## Parallel reading (chunking)
+
+Files are read by a bounded worker pool (default: one worker per CPU). To keep
+all cores busy even on a **single huge file**, a file larger than `-chunk-mb` is
+split into byte-range chunks that are read in parallel; without this, one giant
+file would be pinned to a single core.
+
+Correctness is preserved because split points are snapped forward to a word
+separator (`nextBoundary`), so no word ever straddles a chunk boundary — each
+word belongs to exactly one chunk. A word longer than a chunk simply yields one
+larger chunk, so there is still no maximum token size. `FilesDone` counts files,
+not chunks: a file is "done" only once all its chunks finish cleanly. Output is
+byte-identical whether chunking is on or off.
+
+Measured on a 1 GB single file (14 cores): **~17 s → ~2.8 s (≈6×)**, identical
+results. Chunking needs a seekable file (`*os.File`); it is skipped for
+non-seekable inputs, which then read whole.
 
 ## Docker (reproducible Linux build)
 

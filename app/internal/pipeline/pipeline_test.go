@@ -33,7 +33,7 @@ func TestDiscoverSkipsNonRegularAndOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs) != 1 || !strings.HasSuffix(jobs[0], "a.txt") {
+	if len(jobs) != 1 || !strings.HasSuffix(jobs[0].Path, "a.txt") {
 		t.Fatalf("jobs = %v, want just a.txt", jobs)
 	}
 	if skipped != 1 { // the subdirectory; the -out file is excluded, not skipped
@@ -52,7 +52,7 @@ func TestDiscoverSkipsSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs) != 1 || !strings.HasSuffix(jobs[0], "real.txt") {
+	if len(jobs) != 1 || !strings.HasSuffix(jobs[0].Path, "real.txt") {
 		t.Fatalf("jobs = %v, want only real.txt (symlink skipped)", jobs)
 	}
 	if skipped != 1 { // the symlink is skipped, not followed
@@ -77,7 +77,9 @@ func (r *midErrReader) Close() error { return nil }
 func TestRunMidReadErrorKeepsPartialWords(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "a.txt", "dog god") // reads cleanly
-	bad := writeFile(t, dir, "b.txt", "unused")
+	// The file's declared size must exceed the bytes the fake yields before it
+	// errors, so the chunk's LimitReader doesn't stop cleanly before the error.
+	bad := writeFile(t, dir, "b.txt", strings.Repeat("z", 100))
 	jobs, _, _ := Discover(dir, "")
 	c := progress.NewCounters(1)
 	cfg := Config{Workers: 1, Open: func(p string) (io.ReadCloser, error) {
@@ -100,6 +102,58 @@ func TestRunMidReadErrorKeepsPartialWords(t *testing.T) {
 	}
 	if len(res.ErrorSamples) != 1 {
 		t.Fatalf("error samples = %d, want 1", len(res.ErrorSamples))
+	}
+}
+
+func TestRunChunkedSingleFileMatchesWhole(t *testing.T) {
+	dir := t.TempDir()
+	// One file big enough to split many ways at a tiny chunk size.
+	content := strings.Repeat("listen silent dog god elbow below 12 21 ", 2000)
+	writeFile(t, dir, "big.txt", content)
+	jobs, _, _ := Discover(dir, "")
+
+	// Whole-file baseline (chunking disabled).
+	cWhole := progress.NewCounters(4)
+	whole := Run(context.Background(), Config{Workers: 4, ChunkSize: 0}, jobs, cWhole)
+
+	// Same file forced into many chunks read in parallel.
+	cChunk := progress.NewCounters(4)
+	chunked := Run(context.Background(), Config{Workers: 4, ChunkSize: 256}, jobs, cChunk)
+
+	if cWhole.Words.Load() != cChunk.Words.Load() {
+		t.Fatalf("word count differs: whole=%d chunked=%d", cWhole.Words.Load(), cChunk.Words.Load())
+	}
+	if cChunk.FilesDone.Load() != 1 { // counts FILES, not the many chunks
+		t.Fatalf("chunked filesDone = %d, want 1", cChunk.FilesDone.Load())
+	}
+	if len(whole.Groups) != len(chunked.Groups) {
+		t.Fatalf("group count differs: whole=%d chunked=%d", len(whole.Groups), len(chunked.Groups))
+	}
+	for key, wg := range whole.Groups {
+		cg := chunked.Groups[key]
+		if cg == nil || cg.Occurrences != wg.Occurrences || len(cg.Members) != len(wg.Members) {
+			t.Fatalf("group %q differs: whole=%+v chunked=%+v", key, wg, cg)
+		}
+	}
+}
+
+func TestRunChunkedFileErrorNotCountedDone(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "big.txt", strings.Repeat("listen silent ", 200))
+	jobs, _, _ := Discover(dir, "")
+
+	// With the opener failing, planning falls back to a single chunk and that
+	// chunk errors on open: the file must be counted as an error, not as done.
+	c := progress.NewCounters(2)
+	cfg := Config{Workers: 2, ChunkSize: 256, Open: func(p string) (io.ReadCloser, error) {
+		return nil, errors.New("boom")
+	}}
+	Run(context.Background(), cfg, jobs, c)
+	if c.FilesDone.Load() != 0 {
+		t.Fatalf("filesDone = %d, want 0 (chunk errored)", c.FilesDone.Load())
+	}
+	if c.Errors.Load() == 0 {
+		t.Fatal("expected a chunk open error to be recorded")
 	}
 }
 
