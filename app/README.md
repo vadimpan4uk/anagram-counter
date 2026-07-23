@@ -166,6 +166,9 @@ errorlint, bodyclose, nilerr, and gofmt/goimports formatting. Install with
 `brew install golangci-lint` (or see the site). The Docker `test` stage
 (`docker build --target test .`) runs the linter and the suite in Linux.
 
+**CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `golangci-lint`, the
+`-race` test suite, and a static Linux cross-build on every push and PR to `main`.
+
 ## Beyond the minimum
 
 Graceful SIGINT cancellation, bounded error sampling, benchmarks, and race-tested
