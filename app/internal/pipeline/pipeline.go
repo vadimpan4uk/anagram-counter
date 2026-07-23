@@ -3,6 +3,7 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -185,6 +186,15 @@ feed:
 // Word counts are folded into the shared counter in batches (wordCountFlush) to
 // avoid per-word atomic contention across workers.
 func processChunk(ctx context.Context, cj chunkJob, open OpenFunc, agg *aggregate.Aggregator, c *progress.Counters, idx int, samples *[]ErrorSample) {
+	// A panic in one chunk (a bug, a pathological input) must not crash the whole
+	// run: recover it, record it as that file's error, and let other chunks and
+	// files continue. Words already aggregated before the panic remain.
+	defer func() {
+		if r := recover(); r != nil {
+			recordChunkError(cj, fmt.Errorf("panic processing %s: %v", cj.path, r), c, samples)
+		}
+	}()
+
 	rc, err := open(cj.path)
 	if err != nil {
 		recordChunkError(cj, err, c, samples)

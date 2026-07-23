@@ -169,7 +169,19 @@ errorlint, bodyclose, nilerr, and gofmt/goimports formatting. Install with
 **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `golangci-lint`, the
 `-race` test suite, and a static Linux cross-build on every push and PR to `main`.
 
+## Resilience
+
+- **Graceful shutdown:** the first `Ctrl-C` cancels the run's context, the pipeline
+  drains to a partial report, and the process exits `130`; a second `Ctrl-C` aborts
+  immediately. Words already scanned are kept in the partial result.
+- **Panic recovery:** a panic while processing one chunk (a bug or a pathological
+  input) is recovered, recorded as that file's error, and the run continues — a
+  single bad chunk cannot crash the whole job.
+- **Isolated failures:** unreadable/permission-denied files are counted (once per
+  file) and sampled into the summary, never aborting the run.
+
 ## Beyond the minimum
 
-Graceful SIGINT cancellation, bounded error sampling, benchmarks, and race-tested
-concurrency exceed the assignment's minimum and demonstrate production practices.
+Graceful SIGINT cancellation, panic recovery, bounded error sampling, benchmarks,
+`golangci-lint` + CI, and race-tested concurrency exceed the assignment's minimum
+and demonstrate production practices.

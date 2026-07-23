@@ -169,6 +169,43 @@ func TestRunChunkedFileErrorsDedupedPerFile(t *testing.T) {
 	}
 }
 
+// panicReader panics on the first read, simulating a bug or pathological input
+// that would otherwise crash the worker goroutine.
+type panicReader struct{}
+
+func (panicReader) Read([]byte) (int, error) { panic("boom in read") }
+func (panicReader) Close() error             { return nil }
+
+func TestRunRecoversFromPanic(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "listen silent") // reads cleanly
+	panicky := writeFile(t, dir, "b.txt", "x")
+	jobs, _, _ := Discover(dir, "")
+	c := progress.NewCounters(1)
+	cfg := Config{Workers: 1, Open: func(p string) (io.ReadCloser, error) {
+		if p == panicky {
+			return panicReader{}, nil
+		}
+		return os.Open(p)
+	}}
+
+	// Must not crash the test: the panic is recovered and recorded as a file error.
+	res := Run(context.Background(), cfg, jobs, c)
+
+	if c.Errors.Load() != 1 {
+		t.Fatalf("errors = %d, want 1 (panic recorded as a file error)", c.Errors.Load())
+	}
+	if len(res.ErrorSamples) != 1 {
+		t.Fatalf("error samples = %d, want 1", len(res.ErrorSamples))
+	}
+	if c.FilesDone.Load() != 1 { // the healthy file still completes
+		t.Fatalf("filesDone = %d, want 1", c.FilesDone.Load())
+	}
+	if res.Groups["eilnst"] == nil {
+		t.Fatal("the healthy file's words should still be aggregated")
+	}
+}
+
 func TestRunCountOnly(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "a.txt", "listen silent")
