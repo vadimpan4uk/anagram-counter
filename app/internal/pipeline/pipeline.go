@@ -24,6 +24,10 @@ const maxErrorSamples = 10
 // (worst-case progress lag is workers * wordCountFlush words).
 const wordCountFlush = 1 << 13
 
+// cancelCheckInterval is how often (in words) a worker polls the context for
+// cancellation — frequent enough to stop promptly, rare enough to be free.
+const cancelCheckInterval = 1024
+
 // OpenFunc opens a file for reading; injectable for testing. When the returned
 // value also implements io.ReaderAt/io.Seeker (as *os.File does), large files
 // are split into byte-range chunks and read in parallel.
@@ -212,7 +216,7 @@ func processChunk(ctx context.Context, cj chunkJob, open OpenFunc, agg *aggregat
 	var batch int64
 	n := 0
 	for {
-		if n%1024 == 0 && ctx.Err() != nil {
+		if n%cancelCheckInterval == 0 && ctx.Err() != nil {
 			c.Words.Add(batch) // partial words remain counted
 			return             // cancelled: do not finish() -> file stays uncounted
 		}
