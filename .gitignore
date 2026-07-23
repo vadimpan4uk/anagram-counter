@@ -1,1 +1,9 @@
-.superpowers/
+# Build output
+/app/bin/
+
+# Run artifacts
+*.tsv
+/app/anagram-groups.txt
+
+# Local scratch / editor
+.DS_Store

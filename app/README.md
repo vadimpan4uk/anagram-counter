@@ -192,3 +192,10 @@ errorlint, bodyclose, nilerr, and gofmt/goimports formatting. Install with
 Graceful SIGINT cancellation, panic recovery, bounded error sampling, benchmarks,
 `golangci-lint` + CI, and race-tested concurrency exceed the assignment's minimum
 and demonstrate production practices.
+
+## Further reading
+
+- [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) — design, concurrency model,
+  algorithms, memory model, and trade-offs.
+- [`../docs/DEVELOPMENT.md`](../docs/DEVELOPMENT.md) — how the project was built,
+  step by step, and how it is tested.
