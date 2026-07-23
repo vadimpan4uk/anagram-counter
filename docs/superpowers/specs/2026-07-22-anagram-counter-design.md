@@ -231,3 +231,28 @@ They are called out as such in the README.
 - Recursive traversal (`-recursive`).
 - Spill-to-disk / external aggregation for distinct-word sets exceeding RAM.
 - NFC normalization via `golang.org/x/text` for stricter Unicode equality.
+
+## 13. Addendum (2026-07-23): parallel chunked reading — implemented
+
+Sections 4–5 originally treated a file as the unit of parallelism (one worker
+per file). This left a single multi-GB file pinned to one core. That has been
+extended: a file larger than `-chunk-mb` (default 32 MiB, `0` disables) is split
+into byte-range chunks that the same worker pool reads in parallel.
+
+- **Correctness:** split points are snapped forward to the next *word separator*
+  via a rune-aware `nextBoundary`, so no word straddles a boundary and output is
+  byte-identical to whole-file reading (property-tested across chunk sizes,
+  including splits inside multibyte runes, words longer than a chunk, and
+  Unicode-only separators). A word longer than a chunk yields one larger chunk,
+  preserving the "no maximum token size" guarantee.
+- **`FilesDone`/errors stay per-file:** a shared `fileState` tracks a file's
+  outstanding chunks; the file counts done only when all chunks finish cleanly,
+  and a file that fails is counted as **one** error regardless of how many of its
+  chunks fail.
+- **Contention:** per-word `Words` increments were replaced with per-worker
+  batched folds into the shared atomic, removing cache-line contention that
+  capped multi-core scaling.
+- **Measured:** 1 GB single file, 14 cores — ~17 s → ~2.8 s (~6×), identical
+  results.
+- **Limitation:** chunking requires a seekable file (`*os.File`); non-seekable
+  inputs are read whole.

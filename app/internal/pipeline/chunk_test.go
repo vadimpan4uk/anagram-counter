@@ -115,6 +115,40 @@ func TestPlanSpansWordLongerThanChunk(t *testing.T) {
 	}
 }
 
+func TestPlanSpansSplitsOnUnicodeSeparators(t *testing.T) {
+	dir := t.TempDir()
+	// Words separated ONLY by non-ASCII separators: em dash (U+2014, 3 bytes) and
+	// non-breaking space (U+00A0, 2 bytes). An ASCII-only boundary search would
+	// find no separator and collapse the file into a single chunk; the rune-aware
+	// search must split it AND preserve every word.
+	words := []string{"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa"}
+	content := ""
+	for i, w := range words {
+		if i > 0 {
+			if i%2 == 0 {
+				content += "—" // em dash
+			} else {
+				content += " " // non-breaking space
+			}
+		}
+		content += w
+	}
+	p := writeFile(t, dir, "uni.txt", content)
+	size := int64(len(content))
+
+	spans := planSpans(osOpen, Job{Path: p, Size: size}, 16)
+	if len(spans) < 2 {
+		t.Fatalf("expected the rune-aware boundary search to split into >1 chunk, got %d", len(spans))
+	}
+	var got []string
+	for _, s := range spans {
+		got = append(got, tokensOf(t, p, s)...)
+	}
+	if !sameMultiset(got, words) {
+		t.Fatalf("unicode-separated tokens = %v, want %v", got, words)
+	}
+}
+
 func TestPlanSpansSingleWhenSmall(t *testing.T) {
 	dir := t.TempDir()
 	p := writeFile(t, dir, "s.txt", "listen silent")

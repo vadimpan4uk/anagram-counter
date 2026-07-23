@@ -19,8 +19,9 @@ const maxErrorSamples = 10
 
 // wordCountFlush is how many words a worker accumulates locally before folding
 // them into the shared atomic counter — coarse enough to avoid per-word
-// cache-line contention across workers, fine enough to keep progress live.
-const wordCountFlush = 1 << 16
+// cache-line contention across workers, fine enough to keep progress live
+// (worst-case progress lag is workers * wordCountFlush words).
+const wordCountFlush = 1 << 13
 
 // OpenFunc opens a file for reading; injectable for testing. When the returned
 // value also implements io.ReaderAt/io.Seeker (as *os.File does), large files
@@ -44,13 +45,18 @@ type fileState struct {
 	failed    atomic.Bool
 }
 
-// finish records one chunk's completion; when the last chunk of a clean file
+// markFailed flags the file as failed and reports whether this is the FIRST
+// failure for the file. Errors and error samples are recorded per file, not per
+// chunk: a file split into 20 chunks that all fail to open yields one error, not
+// twenty — preserving the per-file failure contract.
+func (fs *fileState) markFailed() (first bool) {
+	return !fs.failed.Swap(true)
+}
+
+// done records one chunk's completion; when the last chunk of a clean file
 // finishes it bumps FilesDone. A cancelled chunk must NOT call this — leaving
 // remaining > 0 keeps the file uncounted, which is the intended contract.
-func (fs *fileState) finish(c *progress.Counters, failed bool) {
-	if failed {
-		fs.failed.Store(true)
-	}
+func (fs *fileState) done(c *progress.Counters) {
 	if fs.remaining.Add(-1) == 0 && !fs.failed.Load() {
 		c.FilesDone.Add(1)
 	}
@@ -176,18 +182,14 @@ feed:
 func processChunk(ctx context.Context, cj chunkJob, open OpenFunc, agg *aggregate.Aggregator, c *progress.Counters, idx int, samples *[]ErrorSample) {
 	rc, err := open(cj.path)
 	if err != nil {
-		c.Errors.Add(1)
-		appendSample(samples, cj.path, err)
-		cj.fs.finish(c, true)
+		recordChunkError(cj, err, c, samples)
 		return
 	}
 	defer rc.Close()
 
 	reader, err := chunkReader(rc, cj.start, cj.end)
 	if err != nil {
-		c.Errors.Add(1)
-		appendSample(samples, cj.path, err)
-		cj.fs.finish(c, true)
+		recordChunkError(cj, err, c, samples)
 		return
 	}
 
@@ -217,12 +219,21 @@ func processChunk(ctx context.Context, cj chunkJob, open OpenFunc, agg *aggregat
 	c.Words.Add(batch)
 	c.SetGroupSize(idx, agg.Len())
 	if err := tk.Err(); err != nil {
-		c.Errors.Add(1)
-		appendSample(samples, cj.path, err)
-		cj.fs.finish(c, true)
+		recordChunkError(cj, err, c, samples)
 		return
 	}
-	cj.fs.finish(c, false)
+	cj.fs.done(c)
+}
+
+// recordChunkError attributes a chunk failure to its file: the counter and
+// sample are recorded only for the file's first failing chunk (markFailed), then
+// the chunk is marked done so the file's remaining-chunk count still reaches zero.
+func recordChunkError(cj chunkJob, err error, c *progress.Counters, samples *[]ErrorSample) {
+	if cj.fs.markFailed() {
+		c.Errors.Add(1)
+		appendSample(samples, cj.path, err)
+	}
+	cj.fs.done(c)
 }
 
 // chunkReader positions rc at the chunk's start and bounds it to the chunk's

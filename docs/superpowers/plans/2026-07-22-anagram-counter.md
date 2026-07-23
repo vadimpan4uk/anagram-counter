@@ -8,6 +8,13 @@
 
 **Tech Stack:** Go 1.26, standard library only (no third-party dependencies).
 
+> **Post-plan addendum (2026-07-23):** Tasks 1–9 below were implemented as
+> written. The file-as-unit-of-parallelism in Task 6 was subsequently extended
+> to **parallel chunked reading** of large files (`-chunk-mb`, default 32 MiB) so
+> a single multi-GB file uses all cores; see the design spec's §13 addendum and
+> `internal/pipeline/chunk.go`. Split points are snapped to word boundaries so
+> output is byte-identical to whole-file reading.
+
 ## Global Constraints
 
 - Module path: `github.com/vadimpan4uk/anagram-counter` (go.mod already created under `app/`).

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/vadimpan4uk/anagram-counter/internal/progress"
@@ -137,23 +138,34 @@ func TestRunChunkedSingleFileMatchesWhole(t *testing.T) {
 	}
 }
 
-func TestRunChunkedFileErrorNotCountedDone(t *testing.T) {
+func TestRunChunkedFileErrorsDedupedPerFile(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, "big.txt", strings.Repeat("listen silent ", 200))
+	// ~7 KB -> planned into many chunks at ChunkSize 256.
+	writeFile(t, dir, "big.txt", strings.Repeat("listen silent ", 500))
 	jobs, _, _ := Discover(dir, "")
 
-	// With the opener failing, planning falls back to a single chunk and that
-	// chunk errors on open: the file must be counted as an error, not as done.
-	c := progress.NewCounters(2)
-	cfg := Config{Workers: 2, ChunkSize: 256, Open: func(p string) (io.ReadCloser, error) {
+	// First open() is planning (succeed, so the file splits into many chunks);
+	// every chunk open after that fails.
+	var calls atomic.Int32
+	cfg := Config{Workers: 4, ChunkSize: 256, Open: func(p string) (io.ReadCloser, error) {
+		if calls.Add(1) == 1 {
+			return os.Open(p)
+		}
 		return nil, errors.New("boom")
 	}}
-	Run(context.Background(), cfg, jobs, c)
-	if c.FilesDone.Load() != 0 {
-		t.Fatalf("filesDone = %d, want 0 (chunk errored)", c.FilesDone.Load())
+	c := progress.NewCounters(4)
+	res := Run(context.Background(), cfg, jobs, c)
+
+	// A file split into many failing chunks must count as ONE error, not one per
+	// chunk — the per-file failure contract.
+	if c.Errors.Load() != 1 {
+		t.Fatalf("errors = %d, want 1 (per file, not per chunk)", c.Errors.Load())
 	}
-	if c.Errors.Load() == 0 {
-		t.Fatal("expected a chunk open error to be recorded")
+	if len(res.ErrorSamples) != 1 {
+		t.Fatalf("error samples = %d, want 1", len(res.ErrorSamples))
+	}
+	if c.FilesDone.Load() != 0 {
+		t.Fatalf("filesDone = %d, want 0", c.FilesDone.Load())
 	}
 }
 
