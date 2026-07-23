@@ -1,0 +1,4 @@
+# run artifacts
+/anagram-groups.txt
+*.tsv
+/bin/

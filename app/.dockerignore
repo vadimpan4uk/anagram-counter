@@ -1,0 +1,4 @@
+bin/
+*.tsv
+anagram-groups.txt
+.git

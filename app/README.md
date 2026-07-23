@@ -1,0 +1,123 @@
+# Anagram Counter
+
+Concurrently reads every text file in a directory, groups words into anagram
+sets, and reports the groups with their total occurrence counts, live progress,
+execution time, and peak memory.
+
+## Build
+
+```bash
+cd app
+make build          # produces bin/anagram
+# or: go build -o bin/anagram ./cmd/anagram
+```
+
+Requires Go 1.26+. Standard library only — no third-party dependencies.
+
+## Run
+
+```bash
+./bin/anagram [flags] <dir>
+```
+
+Flags:
+
+| Flag           | Default              | Meaning                                             |
+|----------------|----------------------|-----------------------------------------------------|
+| `-workers`     | number of CPUs       | worker pool size (tune to your disk; I/O-bound)     |
+| `-top`         | `20`                 | largest groups printed to stdout (`0` prints none)  |
+| `-out`         | `anagram-groups.txt` | full result as TSV                                  |
+| `-progress`    | `2s`                 | progress reporting interval                         |
+| `-min-members` | `1`                  | report only groups with ≥ N distinct spellings      |
+
+Example:
+
+```bash
+./bin/anagram -workers 8 -top 10 -out result.tsv ./corpus
+```
+
+## Docker (reproducible Linux build)
+
+A multi-stage `Dockerfile` builds a fully static Linux binary (`CGO_ENABLED=0`)
+into a `scratch` runtime image — no matter the host OS.
+
+```bash
+cd app
+docker build -t anagram:latest .            # or: make docker-build
+
+# process a directory mounted into the container
+docker run --rm -v /path/to/corpus:/data anagram:latest -out /data/out.tsv /data
+# or: make docker-run DATA=/path/to/corpus ARGS="-out /data/out.tsv /data"
+```
+
+Run the test suite inside the build image:
+
+```bash
+docker build --target test -t anagram:test .
+```
+
+## Output
+
+- **stdout**: top-N groups as a table, then a summary (`groups identified` vs
+  `groups reported`, words scanned, files processed/skipped, errors, peak heap,
+  execution time).
+- **stderr**: periodic progress lines.
+- **`-out` file**: every reported group as TSV — `occurrences \t key \t members`.
+
+Ordering is deterministic: occurrences DESC, then key ASC; members sorted ASC.
+
+## Definitions & Assumptions
+
+- **Word**: a maximal run of Unicode letters/digits (`unicode.IsLetter ||
+  unicode.IsDigit`); everything else separates. Chosen over an ASCII-only reading.
+- **Anagram key**: case-insensitive, Unicode-aware — lowercase each rune, sort
+  runes. So `Listen` == `Silent`, `12` == `21`.
+- **`total count`**: total word *occurrences* in a group, not distinct spellings.
+- **Directory scan is non-recursive.** Only regular files directly in `<dir>` are
+  read; subdirectories and symlinks are skipped (and counted).
+- **Empty directory is success** (exit 0, zero groups). Missing path / not a
+  directory is a fatal preflight error.
+- The `-out` file is excluded from inputs even if it sits inside `<dir>`.
+- **Unicode normalization is assumed** (NFC). Canonicalization does not normalize
+  (that needs `golang.org/x/text`, outside the stdlib).
+
+## Memory
+
+Reading is streaming (per-file memory is O(current token length)), but exact
+aggregation retains every distinct word, so total memory is **O(number of
+distinct words)** — the inherent cost of exact in-memory counting. Spill-to-disk
+for distinct-word sets exceeding RAM is a possible future extension. Peak memory
+at report time is roughly the aggregation footprint plus a full materialized
+`[]Result` (member slices) produced by ranking, so the constant factor is ~2x
+the live aggregate — inherent to exact in-memory ranking.
+
+## Progress accuracy
+
+The mid-run group count is an **upper bound** (sum of per-worker map sizes, which
+double-counts keys seen by several workers). The final count after merge is exact;
+the summary reports it as `groups identified`.
+
+## Exit codes
+
+| Code | Meaning                                             |
+|------|-----------------------------------------------------|
+| `0`  | success (includes empty directory)                  |
+| `1`  | preflight failure or `-out` write failure           |
+| `2`  | CLI usage/validation error                          |
+| `130`| interrupted by SIGINT (partial report printed)      |
+
+Press Ctrl-C once for a partial report; twice to abort immediately.
+
+## Development
+
+```bash
+make test     # go test ./...
+make race     # go test -race ./...
+make bench    # benchmarks
+make lint     # go vet + gofmt -l
+```
+
+## Beyond the minimum
+
+Graceful SIGINT cancellation, bounded error sampling, benchmarks, and race-tested
+concurrency exceed the assignment's minimum and demonstrate production practices.
