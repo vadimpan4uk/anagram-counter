@@ -1,6 +1,10 @@
 package pipeline
 
-import "io"
+import (
+	"bufio"
+	"io"
+	"unicode"
+)
 
 // Job is a discovered input file and its size (captured during discovery so
 // chunk planning needs no extra stat).
@@ -14,38 +18,55 @@ type span struct {
 	start, end int64
 }
 
-// isASCIIAlnum reports whether b is an ASCII letter or digit. A byte failing
-// this test that is also < 0x80 is an ASCII separator — and crucially cannot be
-// a UTF-8 continuation byte (those are >= 0x80), so it is always a safe rune
-// boundary as well as a word boundary.
-func isASCIIAlnum(b byte) bool {
-	return (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+// isWordRune matches the tokenizer's definition of a word character. Its
+// negation is a separator — the only place a chunk boundary may fall.
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-// nextBoundary returns the offset just past the first ASCII separator byte at or
-// after `from`, or `size` if none is found before EOF. Splitting a file only at
-// such offsets guarantees no word straddles a boundary: the byte before the
-// boundary is a separator, so the words on either side are complete and belong
+// nextBoundary returns the offset just past the first separator rune at or after
+// `from`, or `size` if none is found before EOF. Splitting a file only at such
+// offsets guarantees no word straddles a boundary: the rune before the boundary
+// is a separator, so the words on either side are complete and belong
 // unambiguously to one chunk each.
+//
+// The search is rune-aware (not ASCII-only), so text separated only by non-ASCII
+// characters — an em dash, a non-breaking space — still splits into real chunks
+// instead of degenerating to one. Because `from` may land mid-rune, we first
+// resync to a rune boundary by skipping UTF-8 continuation bytes (0x80–0xBF),
+// which is safe since a continuation byte can never begin a rune.
 func nextBoundary(ra io.ReaderAt, from, size int64) int64 {
 	if from >= size {
 		return size
 	}
-	buf := make([]byte, 64*1024)
-	pos := from
-	for pos < size {
-		n, err := ra.ReadAt(buf, pos)
-		for i := 0; i < n; i++ {
-			if b := buf[i]; b < 0x80 && !isASCIIAlnum(b) {
-				return pos + int64(i) + 1
-			}
+	br := bufio.NewReaderSize(io.NewSectionReader(ra, from, size-from), 64*1024)
+	offset := from
+
+	// Resync: advance past any UTF-8 continuation bytes to the next rune start.
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			return size
 		}
-		pos += int64(n)
-		if err != nil { // io.EOF or a read error: stop searching
+		if b < 0x80 || b >= 0xC0 { // ASCII or a leading byte: a rune starts here
+			_ = br.UnreadByte()
 			break
 		}
+		offset++ // skipped a stray continuation byte
 	}
-	return size
+
+	// The boundary is just past the first separator rune. Invalid UTF-8 decodes
+	// to RuneError, which is not a word rune, so it acts as a separator too.
+	for {
+		r, sz, err := br.ReadRune()
+		if err != nil {
+			return size
+		}
+		offset += int64(sz)
+		if !isWordRune(r) {
+			return offset
+		}
+	}
 }
 
 // planSpans divides a file into byte ranges of about chunkSize bytes, each
