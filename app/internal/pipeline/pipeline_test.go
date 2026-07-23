@@ -44,9 +44,9 @@ func TestDiscoverSkipsNonRegularAndOut(t *testing.T) {
 
 func TestDiscoverSkipsSymlink(t *testing.T) {
 	dir := t.TempDir()
-	real := writeFile(t, dir, "real.txt", "listen")
+	realPath := writeFile(t, dir, "real.txt", "listen")
 	link := filepath.Join(dir, "link.txt")
-	if err := os.Symlink(real, link); err != nil {
+	if err := os.Symlink(realPath, link); err != nil {
 		t.Skipf("symlink not supported here: %v", err)
 	}
 	jobs, skipped, err := Discover(dir, "")

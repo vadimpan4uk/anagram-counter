@@ -4,6 +4,7 @@ package tokenize
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"strings"
 	"unicode"
@@ -29,7 +30,7 @@ func (t *Tokenizer) Next() (string, bool) {
 	for {
 		r, _, err := t.br.ReadRune()
 		if err != nil {
-			if err != io.EOF {
+			if !errors.Is(err, io.EOF) {
 				t.err = err
 			}
 			if t.buf.Len() > 0 {

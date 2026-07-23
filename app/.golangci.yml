@@ -1,0 +1,41 @@
+# golangci-lint v2 configuration.
+# Run: golangci-lint run   (or: make lint)
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  # "standard" = errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - revive # style / exported-symbol docs
+    - gocritic # opinionated correctness & style checks
+    - misspell # spelling in comments/strings
+    - unconvert # redundant type conversions
+    - unparam # unused function parameters / results
+    - errorlint # correct error wrapping/comparison (%w, errors.Is/As)
+    - bodyclose # HTTP/response bodies closed (cheap insurance)
+    - nilerr # returning nil after a non-nil error check
+  settings:
+    errcheck:
+      # Writing to stdout/stderr and flushing buffers rarely warrants a check
+      # in a CLI; the -out path (report.WriteTSV) IS checked.
+      exclude-functions:
+        - (*strings.Builder).WriteString
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - fmt.Fprint
+  exclusions:
+    generated: lax
+    rules:
+      # Tests may ignore setup errors (os.WriteFile, etc.) and reuse params.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - unparam
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

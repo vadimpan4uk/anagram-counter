@@ -25,7 +25,6 @@ func main() {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, os.Interrupt)
@@ -38,5 +37,7 @@ func main() {
 		os.Exit(130)
 	}()
 
-	os.Exit(run(ctx, opts, os.Stdout, os.Stderr))
+	code := run(ctx, opts, os.Stdout, os.Stderr)
+	cancel()
+	os.Exit(code)
 }

@@ -190,7 +190,7 @@ func processChunk(ctx context.Context, cj chunkJob, open OpenFunc, agg *aggregat
 		recordChunkError(cj, err, c, samples)
 		return
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // read handle: a close error is not actionable
 
 	reader, err := chunkReader(rc, cj.start, cj.end)
 	if err != nil {

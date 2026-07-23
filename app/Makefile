@@ -1,7 +1,7 @@
 BINARY := anagram
 PKG := ./...
 
-.PHONY: build test race bench lint run clean docker-build docker-run
+.PHONY: build test race bench lint fmt run clean docker-build docker-run
 
 build:
 	go build -o bin/$(BINARY) ./cmd/anagram
@@ -15,11 +15,21 @@ race:
 bench:
 	go test -bench=. -run=^$$ $(PKG)
 
+# Prefers golangci-lint (config in .golangci.yml); falls back to go vet + gofmt
+# so `make lint` still works where golangci-lint isn't installed.
 lint:
-	go vet $(PKG)
-	@unformatted="$$(gofmt -l .)"; if [ -n "$$unformatted" ]; then \
-		echo "gofmt needs to run on:"; echo "$$unformatted"; exit 1; \
+	@if command -v golangci-lint >/dev/null 2>&1; then \
+		golangci-lint run $(PKG); \
+	else \
+		echo "golangci-lint not found; falling back to go vet + gofmt"; \
+		go vet $(PKG); \
+		unformatted="$$(gofmt -l .)"; if [ -n "$$unformatted" ]; then \
+			echo "gofmt needs to run on:"; echo "$$unformatted"; exit 1; \
+		fi; \
 	fi
+
+fmt:
+	@if command -v golangci-lint >/dev/null 2>&1; then golangci-lint fmt $(PKG); else gofmt -w .; fi
 
 run: build
 	./bin/$(BINARY) $(ARGS)
