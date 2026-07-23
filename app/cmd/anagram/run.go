@@ -24,6 +24,7 @@ type Options struct {
 	Top        int
 	MinMembers int
 	Progress   time.Duration
+	ChunkMB    int // split files larger than this (MiB) into parallel chunks; 0 disables
 }
 
 // parseArgs parses and validates args (excluding the program name).
@@ -35,6 +36,7 @@ func parseArgs(args []string) (Options, error) {
 	out := fs.String("out", "anagram-groups.txt", "path for the full TSV result")
 	prog := fs.Duration("progress", 2*time.Second, "progress reporting interval")
 	minMembers := fs.Int("min-members", 1, "report only groups with >= this many distinct members")
+	chunkMB := fs.Int("chunk-mb", 32, "split files larger than this many MiB into parallel chunks (0 disables)")
 	if err := fs.Parse(args); err != nil {
 		return Options{}, err
 	}
@@ -53,6 +55,9 @@ func parseArgs(args []string) (Options, error) {
 	if *minMembers < 1 {
 		return Options{}, errors.New("-min-members must be >= 1")
 	}
+	if *chunkMB < 0 {
+		return Options{}, errors.New("-chunk-mb must be >= 0")
+	}
 	outAbs, err := filepath.Abs(*out)
 	if err != nil {
 		return Options{}, fmt.Errorf("resolving -out path: %w", err)
@@ -64,6 +69,7 @@ func parseArgs(args []string) (Options, error) {
 		Top:        *top,
 		MinMembers: *minMembers,
 		Progress:   *prog,
+		ChunkMB:    *chunkMB,
 	}, nil
 }
 
@@ -93,7 +99,11 @@ func run(ctx context.Context, opts Options, stdout, stderr io.Writer) int {
 	repDone := make(chan struct{})
 	go func() { reporter.Run(repCtx); close(repDone) }()
 
-	res := pipeline.Run(ctx, pipeline.Config{Workers: opts.Workers, OutPath: opts.OutPath}, jobs, counters)
+	res := pipeline.Run(ctx, pipeline.Config{
+		Workers:   opts.Workers,
+		OutPath:   opts.OutPath,
+		ChunkSize: int64(opts.ChunkMB) << 20,
+	}, jobs, counters)
 
 	stopReporter()
 	<-repDone
