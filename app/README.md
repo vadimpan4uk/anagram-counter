@@ -155,9 +155,16 @@ Press Ctrl-C once for a partial report; twice to abort immediately.
 make test     # go test ./...
 make race     # go test -race ./...
 make bench    # benchmarks
+make fuzz     # native Go fuzzing (make fuzz FUZZTIME=1m to run longer)
 make lint     # golangci-lint run (falls back to go vet + gofmt if not installed)
 make fmt      # golangci-lint fmt (or gofmt -w)
 ```
+
+Fuzz targets (`FuzzCanonical`, `FuzzTokenizer`) assert invariants on arbitrary
+input incl. invalid UTF-8: the canonical key is sorted, idempotent, and
+permutation-invariant; the tokenizer never panics, emits only word-rune tokens,
+is independent of how the reader chunks bytes, and is a fixed point. Their seed
+corpus also runs as part of `make test`.
 
 Linting uses [golangci-lint](https://golangci-lint.run) v2 (config in
 [`.golangci.yml`](.golangci.yml)): the standard set (errcheck, govet, ineffassign,
