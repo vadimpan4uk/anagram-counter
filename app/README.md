@@ -155,8 +155,16 @@ Press Ctrl-C once for a partial report; twice to abort immediately.
 make test     # go test ./...
 make race     # go test -race ./...
 make bench    # benchmarks
-make lint     # go vet + gofmt -l
+make lint     # golangci-lint run (falls back to go vet + gofmt if not installed)
+make fmt      # golangci-lint fmt (or gofmt -w)
 ```
+
+Linting uses [golangci-lint](https://golangci-lint.run) v2 (config in
+[`.golangci.yml`](.golangci.yml)): the standard set (errcheck, govet, ineffassign,
+staticcheck, unused) plus revive, gocritic, misspell, unconvert, unparam,
+errorlint, bodyclose, nilerr, and gofmt/goimports formatting. Install with
+`brew install golangci-lint` (or see the site). The Docker `test` stage
+(`docker build --target test .`) runs the linter and the suite in Linux.
 
 ## Beyond the minimum
 

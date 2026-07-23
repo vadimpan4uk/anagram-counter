@@ -85,7 +85,7 @@ func planSpans(open OpenFunc, j Job, chunkSize int64) []span {
 	if err != nil {
 		return []span{{0, j.Size}} // processing will re-open and surface the error
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // read handle: a close error is not actionable
 	ra, ok := rc.(io.ReaderAt)
 	if !ok {
 		return []span{{0, j.Size}}
