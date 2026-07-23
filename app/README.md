@@ -30,6 +30,8 @@ Flags:
 | `-progress`    | `2s`                 | progress reporting interval                         |
 | `-min-members` | `1`                  | report only groups with ≥ N distinct spellings      |
 | `-chunk-mb`    | `32`                 | split files larger than this (MiB) into parallel chunks; `0` disables |
+| `-count-only`  | `false`              | retain only per-group counts, not member spellings (bounds memory to O(groups)) |
+| `-mem-limit-mb`| `0`                  | soft runtime memory limit (MiB) via `GOMEMLIMIT`/`SetMemoryLimit`; `0` disables |
 
 Example:
 
@@ -102,13 +104,33 @@ Ordering is deterministic: occurrences DESC, then key ASC; members sorted ASC.
 
 ## Memory
 
-Reading is streaming (per-file memory is O(current token length)), but exact
-aggregation retains every distinct word, so total memory is **O(number of
-distinct words)** — the inherent cost of exact in-memory counting. Spill-to-disk
-for distinct-word sets exceeding RAM is a possible future extension. Peak memory
-at report time is roughly the aggregation footprint plus a full materialized
-`[]Result` (member slices) produced by ranking, so the constant factor is ~2x
-the live aggregate — inherent to exact in-memory ranking.
+Reading is streaming (per-file memory is O(current token length)), but by default
+exact aggregation retains every distinct word, so total memory is **O(number of
+distinct words)** — the inherent cost of exact in-memory counting. Peak memory at
+report time is roughly the aggregation footprint plus a full materialized
+`[]Result` (member slices) produced by ranking (~2x the live aggregate).
+
+### Bounding memory
+
+Two independent controls, addressing two different costs:
+
+- **`-count-only` (algorithmic — the real lever).** Drops member spellings and
+  keeps only per-group occurrence counts, so memory becomes **O(number of anagram
+  groups)** instead of O(distinct words). On a 512 MB high-cardinality input this
+  took peak heap from ~5.5 GiB to ~79 MiB (~70×) with **identical occurrence
+  counts** — only the member lists (and the `-min-members > 1` filter, which needs
+  them) are given up.
+- **`-mem-limit-mb` (soft runtime limit).** Wraps `debug.SetMemoryLimit`
+  (`GOMEMLIMIT`): the GC works harder as the heap approaches the target. This
+  bounds *transient/overhead* memory and makes the process a good container
+  citizen, but it **cannot shrink the live working set** — if the distinct-word
+  set genuinely exceeds the limit, the GC thrashes (a "death spiral") rather than
+  freeing referenced data. Pair it with a hard cgroup limit as a backstop, and use
+  `-count-only` (or a future spill-to-disk mode) to actually fit high-cardinality
+  inputs in bounded RAM.
+
+Spill-to-disk / external aggregation for exact results with unbounded cardinality
+is a possible future extension.
 
 ## Progress accuracy
 

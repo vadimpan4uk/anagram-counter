@@ -12,12 +12,23 @@ type Group struct {
 
 // Aggregator accumulates words into anagram groups keyed by canonical form.
 // It is owned by a single worker and is not safe for concurrent use.
+//
+// In countOnly mode it retains only per-group occurrence counts and never the
+// member spellings, so memory scales with the number of anagram groups instead
+// of the number of distinct words — the key lever for high-cardinality inputs.
 type Aggregator struct {
-	groups map[string]*Group
+	groups    map[string]*Group
+	countOnly bool
 }
 
-// New returns an empty Aggregator.
+// New returns an empty Aggregator that retains member spellings.
 func New() *Aggregator { return &Aggregator{groups: make(map[string]*Group)} }
+
+// NewCountOnly returns an empty Aggregator that counts occurrences without
+// retaining member spellings (Group.Members stays nil).
+func NewCountOnly() *Aggregator {
+	return &Aggregator{groups: make(map[string]*Group), countOnly: true}
+}
 
 // Add records one occurrence of word under its canonical anagram key and
 // reports whether this created a new group. Callers use the return value to
@@ -26,11 +37,16 @@ func (a *Aggregator) Add(word string) (created bool) {
 	key := anagram.Canonical(word)
 	g := a.groups[key]
 	if g == nil {
-		g = &Group{Members: make(map[string]struct{})}
+		g = &Group{}
+		if !a.countOnly {
+			g.Members = make(map[string]struct{})
+		}
 		a.groups[key] = g
 		created = true
 	}
-	g.Members[word] = struct{}{}
+	if !a.countOnly {
+		g.Members[word] = struct{}{}
+	}
 	g.Occurrences++
 	return created
 }
@@ -65,8 +81,10 @@ func MergeAll(aggs []*Aggregator) *Aggregator {
 				dst.groups[key] = g
 				continue
 			}
-			for m := range g.Members {
-				dg.Members[m] = struct{}{}
+			if dg.Members != nil { // no-op in count-only mode (Members is nil)
+				for m := range g.Members {
+					dg.Members[m] = struct{}{}
+				}
 			}
 			dg.Occurrences += g.Occurrences
 		}

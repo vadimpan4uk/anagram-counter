@@ -75,6 +75,32 @@ func TestPrintTop(t *testing.T) {
 	}
 }
 
+func TestRankCountOnlyGroups(t *testing.T) {
+	// Count-only groups have nil Members: Rank must include them all (no member
+	// filter) and produce empty member lists.
+	groups := map[string]*aggregate.Group{
+		"eilnst": {Occurrences: 5},
+		"dgo":    {Occurrences: 9},
+	}
+	got := Rank(groups, 1)
+	if len(got) != 2 {
+		t.Fatalf("len = %d, want 2", len(got))
+	}
+	if got[0].Key != "dgo" || got[0].Occurrences != 9 {
+		t.Fatalf("top = %+v, want dgo/9", got[0])
+	}
+	if len(got[0].Members) != 0 {
+		t.Fatalf("count-only members = %v, want empty", got[0].Members)
+	}
+	var b strings.Builder
+	if err := WriteTSV(&b, got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "9\tdgo\t\n5\teilnst\t\n"; b.String() != want {
+		t.Fatalf("TSV = %q, want %q", b.String(), want)
+	}
+}
+
 func TestWriteTSV(t *testing.T) {
 	var b strings.Builder
 	if err := WriteTSV(&b, Rank(mkGroups(), 2)); err != nil {

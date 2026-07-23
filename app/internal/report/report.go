@@ -24,14 +24,21 @@ type Result struct {
 func Rank(groups map[string]*aggregate.Group, minMembers int) []Result {
 	out := make([]Result, 0, len(groups))
 	for key, g := range groups {
-		if len(g.Members) < minMembers {
-			continue
+		var members []string
+		if g.Members != nil {
+			// Normal mode: member spellings are retained, so the min-members
+			// filter applies and members are listed.
+			if len(g.Members) < minMembers {
+				continue
+			}
+			members = make([]string, 0, len(g.Members))
+			for m := range g.Members {
+				members = append(members, m)
+			}
+			sort.Strings(members)
 		}
-		members := make([]string, 0, len(g.Members))
-		for m := range g.Members {
-			members = append(members, m)
-		}
-		sort.Strings(members)
+		// Count-only mode (Members == nil): no member data to filter on or list;
+		// the CLI guarantees minMembers == 1 here.
 		out = append(out, Result{Key: key, Members: members, Occurrences: g.Occurrences})
 	}
 	sort.Slice(out, func(i, j int) bool {

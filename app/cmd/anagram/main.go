@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
 )
 
 func main() {
@@ -14,6 +15,13 @@ func main() {
 		fmt.Fprintf(os.Stderr, "usage error: %v\n", err)
 		fmt.Fprintln(os.Stderr, "usage: anagram [flags] <dir>")
 		os.Exit(2)
+	}
+
+	// Soft memory limit: makes the GC work harder to stay under the target. It
+	// bounds transient/overhead memory, not the live O(distinct words) set — see
+	// -count-only for that. Set before any significant allocation.
+	if opts.MemLimitMB > 0 {
+		debug.SetMemoryLimit(int64(opts.MemLimitMB) << 20)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
